@@ -1,121 +1,73 @@
-from datetime import date
-from typing import Optional, List
+from fastapi import FastAPI, HTTPException, Depends
+from sqlalchemy.orm import Session
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, HttpUrl
+from app.db import Base, engine, get_db
+from app import models, schemas
 
-app = FastAPI(
-    title="Internship Application Tracker",
-    version="0.1.0",
-)
+app = FastAPI(title="Internship Application Tracker", version="0.2.0")
 
+# Create tables (simple version, no migrations yet)
+Base.metadata.create_all(bind=engine)
 
-# ---------- Pydantic models (request/response shapes) ----------
-
-class ApplicationBase(BaseModel):
-    company: str
-    role: str
-    status: str = "applied"  # e.g. "applied", "oa", "interview", "offer", "rejected"
-    link: Optional[HttpUrl] = None  # job posting link
-    notes: Optional[str] = None
-    date_applied: date
-
-
-class Application(ApplicationBase):
-    id: int  # server-generated
-
-
-class ApplicationUpdate(BaseModel):
-    # All fields are optional for PATCH (partial update)
-    company: Optional[str] = None
-    role: Optional[str] = None
-    status: Optional[str] = None
-    link: Optional[HttpUrl] = None
-    notes: Optional[str] = None
-    date_applied: Optional[date] = None
-
-
-# ---------- In-memory "database" ----------
-
-applications: List[Application] = []
-next_id: int = 1
-
-
-# ---------- Routes ----------
 
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
 
 
-@app.post("/applications", response_model=Application)
-def create_application(app_data: ApplicationBase):
-    """
-    Create a new internship application.
-    """
-    global next_id
-
-    new_app = Application(
-        id=next_id,
-        **app_data.model_dump()
+@app.post("/applications", response_model=schemas.ApplicationOut)
+def create_application(app_data: schemas.ApplicationCreate, db: Session = Depends(get_db)):
+    new_app = models.Application(
+        company=app_data.company,
+        role=app_data.role,
+        status=app_data.status,
+        link=str(app_data.link) if app_data.link else None,
+        notes=app_data.notes,
+        date_applied=app_data.date_applied,
     )
-    applications.append(new_app)
-    next_id += 1
-
+    db.add(new_app)
+    db.commit()
+    db.refresh(new_app)
     return new_app
 
 
-@app.get("/applications", response_model=List[Application])
-def list_applications():
-    """
-    List all internship applications.
-    """
-    return applications
+@app.get("/applications", response_model=list[schemas.ApplicationOut])
+def list_applications(db: Session = Depends(get_db)):
+    return db.query(models.Application).all()
 
 
-@app.get("/applications/{app_id}", response_model=Application)
-def get_application(app_id: int):
-    """
-    Get a single application by its ID.
-    """
-    for app_item in applications:
-        if app_item.id == app_id:
-            return app_item
-
-    raise HTTPException(status_code=404, detail="Application not found")
+@app.get("/applications/{app_id}", response_model=schemas.ApplicationOut)
+def get_application(app_id: int, db: Session = Depends(get_db)):
+    app_item = db.query(models.Application).filter(models.Application.id == app_id).first()
+    if not app_item:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return app_item
 
 
-@app.patch("/applications/{app_id}", response_model=Application)
-def update_application(app_id: int, updates: ApplicationUpdate):
-    """
-    Partially update an existing application (e.g. status, notes).
-    Only the fields you send will be changed.
-    """
-    for index, app_item in enumerate(applications):
-        if app_item.id == app_id:
-            # Start from the existing data
-            current_data = app_item.model_dump()
-            # Only include fields the client actually sent
-            update_data = updates.model_dump(exclude_unset=True)
-            # Merge them (new values overwrite old ones)
-            current_data.update(update_data)
+@app.patch("/applications/{app_id}", response_model=schemas.ApplicationOut)
+def update_application(app_id: int, updates: schemas.ApplicationUpdate, db: Session = Depends(get_db)):
+    app_item = db.query(models.Application).filter(models.Application.id == app_id).first()
+    if not app_item:
+        raise HTTPException(status_code=404, detail="Application not found")
 
-            updated_app = Application(**current_data)
-            applications[index] = updated_app
-            return updated_app
+    update_data = updates.model_dump(exclude_unset=True)
 
-    raise HTTPException(status_code=404, detail="Application not found")
+    for key, value in update_data.items():
+        if key == "link" and value is not None:
+            value = str(value)
+        setattr(app_item, key, value)
+
+    db.commit()
+    db.refresh(app_item)
+    return app_item
 
 
 @app.delete("/applications/{app_id}", status_code=204)
-def delete_application(app_id: int):
-    """
-    Delete an application by its ID.
-    """
-    for index, app_item in enumerate(applications):
-        if app_item.id == app_id:
-            applications.pop(index)
-            # 204 = No Content (nothing in the response body)
-            return
+def delete_application(app_id: int, db: Session = Depends(get_db)):
+    app_item = db.query(models.Application).filter(models.Application.id == app_id).first()
+    if not app_item:
+        raise HTTPException(status_code=404, detail="Application not found")
 
-    raise HTTPException(status_code=404, detail="Application not found")
+    db.delete(app_item)
+    db.commit()
+    return
