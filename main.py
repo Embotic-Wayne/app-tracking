@@ -6,8 +6,7 @@ from app import models, schemas
 
 app = FastAPI(title="Internship Application Tracker", version="0.2.0")
 
-# Create tables (simple version, no migrations yet)
-Base.metadata.create_all(bind=engine)
+
 
 
 @app.get("/health")
