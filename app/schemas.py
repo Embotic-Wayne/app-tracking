@@ -1,7 +1,10 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
-from pydantic import BaseModel, HttpUrl
 
+from pydantic import BaseModel, EmailStr, HttpUrl
+
+
+# ---------- Application schemas ----------
 
 class ApplicationBase(BaseModel):
     company: str
@@ -29,4 +32,25 @@ class ApplicationOut(ApplicationBase):
     id: int
 
     class Config:
-        from_attributes = True  # allows converting SQLAlchemy -> Pydantic
+        from_attributes = True
+
+
+# ---------- Auth/User schemas ----------
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserOut(BaseModel):
+    id: int
+    email: EmailStr
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
